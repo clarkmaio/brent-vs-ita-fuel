@@ -14,20 +14,27 @@
   body { margin:0; padding:22px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
          background:var(--bg); color:var(--fg); }
   .wrap { max-width:1280px; margin:0 auto; }
-  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 12px; }
   .sub { font-size:13px; color:var(--muted); margin:0 0 14px; }
   .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12.5px; color:var(--muted); margin-bottom:8px; }
   .legend .it { display:flex; align-items:center; gap:6px; }
   .legend .ln { width:20px; height:0; border-top:2.5px solid; }
   .panels { display:flex; gap:18px; flex-wrap:nowrap; align-items:flex-start; }
   .panel-ts { flex:2 1 0; min-width:0; }
-  .panel-sc { flex:1 1 0; min-width:0; }
-  .ptitle { font-size:13px; font-weight:600; margin:0 0 4px; }
-  .phint { font-size:11.5px; color:var(--muted); margin:0 0 6px; min-height:15px; }
+  .panel-sc { flex:1.237 1 0; min-width:0; }  /* 470/380: keeps both charts the same height */
+  .ptitle { font-size:13px; font-weight:600; margin:0 0 8px; }
+  .panel-ts { position:relative; }
+  .tip { position:absolute; display:none; pointer-events:none; z-index:2; padding:7px 10px; font-size:12px; line-height:1.55;
+         background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px;
+         box-shadow:0 2px 8px rgba(0,0,0,.12); white-space:nowrap; }
+  .tip .tip-d { font-weight:600; margin-bottom:2px; }
+  .tip .sw { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .tip b { font-weight:600; }
   .readout { display:flex; gap:18px; flex-wrap:wrap; font-size:12.5px; margin:12px 0 0; padding:10px 12px;
              background:var(--card); border:1px solid var(--border); border-radius:8px; }
   .readout b { font-weight:600; }
   .readout .k { color:var(--muted); }
+  .readout .dash { display:inline-block; width:22px; height:0; border-top:2px dashed var(--fg); vertical-align:middle; margin-right:7px; }
   svg { width:100%; height:auto; display:block; }
   .axis text { fill:var(--muted); font-size:11px; }
   .axis line, .axis path { stroke:var(--border); }
@@ -42,7 +49,6 @@
 <body>
 <div class="wrap">
   <h1>Prezzi carburante IT vs greggio Brent — timeseries e scatter collegati</h1>
-  <p class="sub">Trascina per selezionare un intervallo temporale nel grafico a sinistra: i punti corrispondenti si evidenziano nello scatter a destra. Doppio clic per azzerare.</p>
   <div class="legend">
     <div class="it"><span class="ln" style="border-color:#1baf7a"></span>Diesel IT (no tax)</div>
     <div class="it"><span class="ln" style="border-color:#2a78d6"></span>Benzina IT (no tax)</div>
@@ -51,12 +57,11 @@
   <div class="panels">
     <div class="panel-ts">
       <p class="ptitle">Serie storica settimanale</p>
-      <p class="phint">x = tempo · y = €/litro · trascina per selezionare</p>
       <svg id="ts"></svg>
+      <div class="tip" id="tip"></div>
     </div>
     <div class="panel-sc">
       <p class="ptitle">Scatter Brent vs diesel</p>
-      <p class="phint">selezione illuminata, resto in grigio</p>
       <svg id="sc"></svg>
     </div>
   </div>
@@ -65,8 +70,10 @@
     <span><span class="k">Punti:</span> <b id="r-n">__N__</b></span>
     <span><span class="k">Pendenza (diesel~brent):</span> <b id="r-slope">—</b></span>
     <span><span class="k">R²:</span> <b id="r-r2">—</b></span>
+    <span id="r-vis" style="display:none"><span class="dash"></span><span class="k">Solo punti visibili:</span>
+      <b id="r-vis-n">—</b> <span class="k">punti · pendenza</span> <b id="r-vis-slope">—</b> <span class="k">· R²</span> <b id="r-vis-r2">—</b></span>
   </div>
-  <div class="btnrow"><button id="reset">Azzera selezione</button></div>
+  <div class="btnrow"><button id="reset">Azzera selezione e zoom</button></div>
   <p class="foot">Fonti: EU Weekly Oil Bulletin (diesel/benzina IT senza imposte); FRED DCOILBRENTEU + DEXUSEU.
   Brent in €/L = (USD/barile ÷ cambio USD per EUR) ÷ 158.987. Pendenza/R² via OLS sui punti selezionati.</p>
 </div>
@@ -74,60 +81,106 @@
 const PAYLOAD = __PAYLOAD__;
 </script>
 <script>
+d3.timeFormatDefaultLocale({
+  dateTime:"%A %e %B %Y, %X", date:"%d/%m/%Y", time:"%H:%M:%S", periods:["AM","PM"],
+  days:["domenica","lunedì","martedì","mercoledì","giovedì","venerdì","sabato"],
+  shortDays:["dom","lun","mar","mer","gio","ven","sab"],
+  months:["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"],
+  shortMonths:["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"]
+});
 const parse = d3.timeParse("%Y-%m-%d");
 const data = PAYLOAD.rows.map(r => ({...r, date: parse(r.d)}));
+const dates = data.map(d => d.date);
 const colors = PAYLOAD.colors;
 const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
 const dimCol = isDark ? "#444440" : "#cdcdc8";
-
 const VBH = 440;
 const TS = {W:760, H:VBH, m:{t:14,r:16,b:40,l:48}};
-const SC = {W:380, H:VBH, m:{t:14,r:14,b:54,l:50}};
+const SC = {W:470, H:VBH, m:{t:14,r:104,b:54,l:60}};  // right margin holds the period legend
 TS.iw = TS.W-TS.m.l-TS.m.r; TS.ih = TS.H-TS.m.t-TS.m.b;
 SC.iw = SC.W-SC.m.l-SC.m.r; SC.ih = SC.H-SC.m.t-SC.m.b;
+const eur = v => "€" + v.toFixed(3);
 
 // ---------- TIMESERIES ----------
 const tsSvg = d3.select("#ts").attr("viewBox", `0 0 ${TS.W} ${TS.H}`);
+tsSvg.append("defs").append("clipPath").attr("id","ts-clip")
+  .append("rect").attr("width",TS.iw).attr("height",TS.ih);
 const tsG = tsSvg.append("g").attr("transform", `translate(${TS.m.l},${TS.m.t})`);
-const x = d3.scaleTime().domain(d3.extent(data, d=>d.date)).range([0, TS.iw]);
-const yMax = d3.max(data, d=>Math.max(d.diesel, d.benzina, d.brent)) * 1.05;
-const y = d3.scaleLinear().domain([0, yMax]).range([TS.ih, 0]);
+const fullDomain = d3.extent(dates);
+const x = d3.scaleTime().domain(fullDomain).range([0, TS.iw]);
+const y = d3.scaleLinear().range([TS.ih, 0]);
+const gridG = tsG.append("g");
+const plotG = tsG.append("g").attr("clip-path","url(#ts-clip)");
+const series = [
+  {key:"brent",   col:"#eda100", label:"Brent"},
+  {key:"benzina", col:"#2a78d6", label:"Benzina"},
+  {key:"diesel",  col:"#1baf7a", label:"Diesel"}
+];
+const paths = series.map(s => plotG.append("path").datum(data).attr("fill","none")
+  .attr("stroke",s.col).attr("stroke-width",1.4).attr("opacity",0.9));
+const xAxisG = tsG.append("g").attr("class","axis").attr("transform",`translate(0,${TS.ih})`);
+const yAxisG = tsG.append("g").attr("class","axis");
+const hoverLine = plotG.append("line").attr("y1",0).attr("y2",TS.ih)
+  .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-opacity",0.45).attr("stroke-width",1)
+  .style("display","none");
+const hoverDots = series.map(s => plotG.append("circle").attr("r",3.5).attr("fill",s.col)
+  .attr("stroke", isDark?"#1a1a19":"#fff").attr("stroke-width",1.5).style("display","none"));
 
-tsG.append("g").selectAll("line").data(y.ticks(6)).join("line")
-  .attr("class","gridline").attr("x1",0).attr("x2",TS.iw).attr("y1",d=>y(d)).attr("y2",d=>y(d));
-
-const series = [{key:"brent",col:"#eda100"},{key:"benzina",col:"#2a78d6"},{key:"diesel",col:"#1baf7a"}];
-series.forEach(s=>{
-  tsG.append("path").datum(data).attr("fill","none").attr("stroke",s.col)
-    .attr("stroke-width",1.4).attr("opacity",0.9)
-    .attr("d", d3.line().x(d=>x(d.date)).y(d=>y(d[s.key])));
-});
-tsG.append("g").attr("class","axis").attr("transform",`translate(0,${TS.ih})`)
-  .call(d3.axisBottom(x).ticks(8).tickFormat(d3.timeFormat("%Y")));
-tsG.append("g").attr("class","axis").call(d3.axisLeft(y).ticks(6).tickFormat(d=>"€"+d.toFixed(1)));
+function xTickFormat(){
+  const [a,b] = x.domain(), years = (b-a)/(365.25*864e5);
+  return d3.timeFormat(years > 4 ? "%Y" : years > 0.75 ? "%b %Y" : "%d %b");
+}
+function drawTs(){
+  const [a,b] = x.domain();
+  const vis = data.filter(d => d.date>=a && d.date<=b);
+  y.domain([0, d3.max(vis, d=>Math.max(d.diesel, d.benzina, d.brent)) * 1.05]);
+  gridG.selectAll("line").data(y.ticks(6)).join("line")
+    .attr("class","gridline").attr("x1",0).attr("x2",TS.iw).attr("y1",d=>y(d)).attr("y2",d=>y(d));
+  paths.forEach((p,i) => p.attr("d", d3.line().x(d=>x(d.date)).y(d=>y(d[series[i].key]))));
+  xAxisG.call(d3.axisBottom(x).ticks(8).tickFormat(xTickFormat()));
+  yAxisG.call(d3.axisLeft(y).ticks(6).tickFormat(d=>"€"+d.toFixed(1)));
+}
+drawTs();
 
 // ---------- SCATTER ----------
 const scSvg = d3.select("#sc").attr("viewBox", `0 0 ${SC.W} ${SC.H}`);
 const scG = scSvg.append("g").attr("transform", `translate(${SC.m.l},${SC.m.t})`);
 const sx = d3.scaleLinear().domain([d3.min(data,d=>d.brent)*0.95, d3.max(data,d=>d.brent)*1.05]).range([0, SC.iw]);
 const sy = d3.scaleLinear().domain([d3.min(data,d=>d.diesel)*0.92, d3.max(data,d=>d.diesel)*1.06]).range([SC.ih, 0]);
-
 scG.append("g").selectAll("line").data(sy.ticks(6)).join("line")
   .attr("class","gridline").attr("x1",0).attr("x2",SC.iw).attr("y1",d=>sy(d)).attr("y2",d=>sy(d));
-
 const dots = scG.selectAll("circle.pt").data(data).join("circle")
   .attr("class","pt").attr("cx",d=>sx(d.brent)).attr("cy",d=>sy(d.diesel))
   .attr("r",3).attr("fill",d=>colors[d.period]).attr("fill-opacity",0.65);
-
-const selLine = scG.append("line").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.4).attr("opacity",0);
-
+scSvg.append("defs").append("clipPath").attr("id","sc-clip")
+  .append("rect").attr("width",SC.iw).attr("height",SC.ih);
+const selLine = scG.append("line").attr("clip-path","url(#sc-clip)").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.4).attr("opacity",0);
+const visLine = scG.append("line").attr("clip-path","url(#sc-clip)").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.2)
+  .attr("stroke-dasharray","7,5").attr("opacity",0);
+const hoverRing = scG.append("circle").attr("r",6.5).attr("fill","none")
+  .attr("stroke", isDark?"#fff":"#000").attr("stroke-width",1.8).style("display","none");
 scG.append("g").attr("class","axis").attr("transform",`translate(0,${SC.ih})`)
   .call(d3.axisBottom(sx).ticks(5).tickFormat(d=>"€"+d.toFixed(2)));
 scG.append("g").attr("class","axis").call(d3.axisLeft(sy).ticks(6).tickFormat(d=>"€"+d.toFixed(2)));
 scG.append("text").attr("x",SC.iw/2).attr("y",SC.ih+34).attr("text-anchor","middle")
   .attr("fill","var(--muted)").attr("font-size",11).text("Brent (€/L)");
-scG.append("text").attr("transform","rotate(-90)").attr("x",-SC.ih/2).attr("y",-36)
+scG.append("text").attr("transform","rotate(-90)").attr("x",-SC.ih/2).attr("y",-48)
   .attr("text-anchor","middle").attr("fill","var(--muted)").attr("font-size",11).text("Diesel IT no tax (€/L)");
+const legG = scG.append("g").attr("transform", `translate(${SC.iw + 16},4)`);
+const legItems = legG.selectAll("g").data(Object.keys(colors).sort()).join("g")
+  .attr("transform", (d,i) => `translate(0,${i*20})`);
+legItems.append("circle").attr("cx",5).attr("cy",0).attr("r",5).attr("fill",d=>colors[d]).attr("fill-opacity",0.85);
+legItems.append("text").attr("x",16).attr("y",0).attr("dy","0.35em")
+  .attr("fill","var(--muted)").attr("font-size",11.5).text(d=>d);
+legItems.append("rect").attr("x",-4).attr("y",-9).attr("width",SC.m.r-20).attr("height",18).attr("fill","transparent");
+// Clicking a period hides/shows its points; the axes keep their full-data scale.
+const hidden = new Set();
+legItems.style("cursor","pointer").on("click", (ev, p) => {
+  hidden.has(p) ? hidden.delete(p) : hidden.add(p);
+  legItems.attr("opacity", q => hidden.has(q) ? 0.3 : 1);
+  hoverRing.style("display","none");
+  highlight(range);
+});
 
 // ---------- OLS + highlight ----------
 function ols(pts){
@@ -140,35 +193,89 @@ function ols(pts){
   return {slope,inter,r2:1-res/tot,n};
 }
 const fmtD = d3.timeFormat("%b %Y");
+function setFit(line, reg, idSlope, idR2, opacity){
+  if(!reg){
+    line.attr("opacity",0);
+    document.getElementById(idSlope).textContent="—";
+    document.getElementById(idR2).textContent="—";
+    return;
+  }
+  const x0=sx.domain()[0], x1=sx.domain()[1];
+  line.attr("x1",sx(x0)).attr("y1",sy(reg.inter+reg.slope*x0))
+      .attr("x2",sx(x1)).attr("y2",sy(reg.inter+reg.slope*x1)).attr("opacity",opacity);
+  document.getElementById(idSlope).textContent=reg.slope.toFixed(3);
+  document.getElementById(idR2).textContent=reg.r2.toFixed(3);
+}
 function highlight(range){
+  // sel: every point in the time range (solid fit); vis: those whose period is not hidden (dashed fit)
   const sel = range ? data.filter(d=>d.date>=range[0] && d.date<=range[1]) : data;
+  const vis = sel.filter(d => !hidden.has(d.period));
   const inSet = new Set(sel);
-  dots.attr("fill", d=> (!range || inSet.has(d)) ? colors[d.period] : dimCol)
+  dots.style("display", d => hidden.has(d.period) ? "none" : null)
+      .attr("fill", d=> (!range || inSet.has(d)) ? colors[d.period] : dimCol)
       .attr("fill-opacity", d=> (!range || inSet.has(d)) ? 0.8 : 0.16)
       .attr("r", d=> (range && inSet.has(d)) ? 4 : 3);
-  const reg = ols(sel);
-  if(reg){
-    const x0=sx.domain()[0], x1=sx.domain()[1];
-    selLine.attr("x1",sx(x0)).attr("y1",sy(reg.inter+reg.slope*x0))
-           .attr("x2",sx(x1)).attr("y2",sy(reg.inter+reg.slope*x1)).attr("opacity",range?1:0.55);
-    document.getElementById("r-slope").textContent=reg.slope.toFixed(3);
-    document.getElementById("r-r2").textContent=reg.r2.toFixed(3);
-  } else {
-    selLine.attr("opacity",0);
-    document.getElementById("r-slope").textContent="—";
-    document.getElementById("r-r2").textContent="—";
-  }
+  setFit(selLine, ols(sel), "r-slope", "r-r2", range ? 1 : 0.55);
+  const filtered = hidden.size > 0;
+  setFit(visLine, filtered ? ols(vis) : null, "r-vis-slope", "r-vis-r2", 1);
+  document.getElementById("r-vis").style.display = filtered ? "" : "none";
+  document.getElementById("r-vis-n").textContent=vis.length;
   document.getElementById("r-n").textContent=sel.length;
   document.getElementById("r-range").textContent= range ? `${fmtD(range[0])} – ${fmtD(range[1])}` : "tutto il periodo";
 }
 
-// ---------- BRUSH ----------
-const brush = d3.brushX().extent([[0,0],[TS.iw,TS.ih]]).on("brush end",(ev)=>{
-  if(!ev.selection){ highlight(null); return; }
-  const [a,b]=ev.selection.map(x.invert); highlight([a,b]);
+// ---------- BRUSH: crossfilter + zoom ----------
+let range = null;  // the time range currently zoomed into and filtered on
+const brush = d3.brushX().extent([[0,0],[TS.iw,TS.ih]])
+  .on("brush", ev => {
+    if(ev.sourceEvent && ev.selection) highlight(ev.selection.map(x.invert));
+  })
+  .on("end", ev => {
+    if(!ev.sourceEvent) return;                       // cleared by the code below
+    if(!ev.selection){ highlight(range); return; }    // plain click: keep current view
+    const sel = ev.selection.map(x.invert);
+    brushG.call(brush.move, null);
+    if(data.filter(d=>d.date>=sel[0] && d.date<=sel[1]).length < 2){ highlight(range); return; }
+    range = sel;
+    x.domain(range); drawTs(); highlight(range);
+  });
+const brushG = tsG.append("g").attr("class","brush").call(brush);
+
+function resetView(){
+  range = null;
+  brushG.call(brush.move, null);
+  x.domain(fullDomain); drawTs(); highlight(null);
+}
+document.getElementById("reset").onclick = resetView;
+tsSvg.on("dblclick", resetView);
+
+// ---------- HOVER ----------
+const tip = d3.select("#tip");
+const fmtTip = d3.timeFormat("%d %b %Y");
+function hideHover(){
+  hoverLine.style("display","none"); hoverDots.forEach(c=>c.style("display","none"));
+  hoverRing.style("display","none"); tip.style("display","none");
+}
+brushG.on("pointermove.hover", ev => {
+  const [mx] = d3.pointer(ev, tsG.node());
+  const d = data[d3.bisectCenter(dates, x.invert(mx))];
+  if(!d || d.date < x.domain()[0] || d.date > x.domain()[1]){ hideHover(); return; }
+  const px = x(d.date);
+  hoverLine.attr("x1",px).attr("x2",px).style("display",null);
+  series.forEach((s,i) => hoverDots[i].attr("cx",px).attr("cy",y(d[s.key])).style("display",null));
+  hoverRing.attr("cx",sx(d.brent)).attr("cy",sy(d.diesel))
+    .style("display", hidden.has(d.period) ? "none" : null).raise();
+  tip.html(`<div class="tip-d">${fmtTip(d.date)}</div>` +
+    [...series].reverse().map(s =>
+      `<div><span class="sw" style="background:${s.col}"></span>${s.label} <b>${eur(d[s.key])}</b></div>`).join(""))
+    .style("display","block");
+  const box = document.querySelector(".panel-ts").getBoundingClientRect();
+  const tw = tip.node().offsetWidth, left = ev.clientX - box.left;
+  tip.style("left", (left + 14 + tw > box.width ? left - 14 - tw : left + 14) + "px")
+     .style("top", (ev.clientY - box.top + 12) + "px");
 });
-tsG.append("g").attr("class","brush").call(brush);
-document.getElementById("reset").onclick=()=>{ tsG.select(".brush").call(brush.move,null); highlight(null); };
+brushG.on("pointerleave.hover", hideHover);
+
 highlight(null);
 </script>
 </body>

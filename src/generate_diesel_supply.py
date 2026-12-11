@@ -99,7 +99,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--siec", default="O4671",
                         help="Eurostat product code: O4671 gas oil and diesel (default), O46711 road diesel")
-    parser.add_argument("-o", "--output", default=str(ROOT / "italy_diesel_supply.csv"))
+    parser.add_argument("-o", "--output", default=str(ROOT / "data" / "italy_diesel_supply.csv"))
     args = parser.parse_args()
 
     df = build_dataset(args.siec)

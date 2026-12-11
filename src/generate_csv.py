@@ -30,7 +30,7 @@ OIL_BULLETIN_URL = (
     "906e60ca-8b6a-44e7-8589-652854d2fd3f_en"
     "?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx"
 )
-ROOT = Path(__file__).resolve().parent.parent  # outputs go to the repo root
+ROOT = Path(__file__).resolve().parent.parent  # repo root; CSVs go to data/
 FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
 LITRES_PER_BARREL = 158.987
 COLUMNS = [
@@ -106,7 +106,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--start", default="2005-01-01", help="first date to keep (YYYY-MM-DD)")
     parser.add_argument("--end", default=None, help="last date to keep (YYYY-MM-DD); default: latest")
-    parser.add_argument("-o", "--output", default=str(ROOT / "benzina_diesel_brent_IT.csv"))
+    parser.add_argument("-o", "--output", default=str(ROOT / "data" / "benzina_diesel_brent_IT.csv"))
     args = parser.parse_args()
 
     df = build_dataset(args.start, args.end)

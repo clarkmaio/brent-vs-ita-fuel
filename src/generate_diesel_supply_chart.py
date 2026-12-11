@@ -43,8 +43,8 @@ def render_html(df: pd.DataFrame, product: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-i", "--input", default=str(ROOT / "italy_diesel_supply.csv"))
-    parser.add_argument("-o", "--output", default=str(ROOT / "italy_diesel_supply.html"))
+    parser.add_argument("-i", "--input", default=str(ROOT / "data" / "italy_diesel_supply.csv"))
+    parser.add_argument("-o", "--output", default=str(ROOT / "plot" / "italy_diesel_supply.html"))
     parser.add_argument("--product", default="gasolio e diesel (O4671)",
                         help="product name shown in the footnote; match the --siec used for the CSV")
     args = parser.parse_args()

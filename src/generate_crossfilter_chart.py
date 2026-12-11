@@ -20,7 +20,7 @@ from pathlib import Path
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent  # data and HTML live in the repo root
+ROOT = HERE.parent  # repo root: CSVs in data/, charts in plot/
 TEMPLATE = HERE / "templates" / "timeseries_scatter_crossfilter.html"
 # Colours used in the original chart; later periods cycle through the list.
 COLORS = ["#9aa0a6", "#2a78d6", "#e34948", "#eda100", "#1baf7a", "#4a3aa7", "#eb6834", "#c2399b", "#0f8f9e", "#7a5c3e"]
@@ -51,8 +51,8 @@ def render_html(df: pd.DataFrame) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("-i", "--input", default=str(ROOT / "benzina_diesel_brent_IT.csv"))
-    parser.add_argument("-o", "--output", default=str(ROOT / "timeseries_scatter_crossfilter.html"))
+    parser.add_argument("-i", "--input", default=str(ROOT / "data" / "benzina_diesel_brent_IT.csv"))
+    parser.add_argument("-o", "--output", default=str(ROOT / "plot" / "timeseries_scatter_crossfilter.html"))
     args = parser.parse_args()
 
     df = pd.read_csv(args.input, dtype={"date": str, "period": str})

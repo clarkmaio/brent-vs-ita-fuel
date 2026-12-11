@@ -34,7 +34,6 @@
              background:var(--card); border:1px solid var(--border); border-radius:8px; }
   .readout b { font-weight:600; }
   .readout .k { color:var(--muted); }
-  .readout .dash { display:inline-block; width:22px; height:0; border-top:2px dashed var(--fg); vertical-align:middle; margin-right:7px; }
   svg { width:100%; height:auto; display:block; }
   .axis text { fill:var(--muted); font-size:11px; }
   .axis line, .axis path { stroke:var(--border); }
@@ -70,7 +69,7 @@
     <span><span class="k">Punti:</span> <b id="r-n">934</b></span>
     <span><span class="k">Pendenza (diesel~brent):</span> <b id="r-slope">—</b></span>
     <span><span class="k">R²:</span> <b id="r-r2">—</b></span>
-    <span id="r-vis" style="display:none"><span class="dash"></span><span class="k">Solo punti visibili:</span>
+    <span id="r-vis" style="display:none"><span class="k">Solo punti visibili:</span>
       <b id="r-vis-n">—</b> <span class="k">punti · pendenza</span> <b id="r-vis-slope">—</b> <span class="k">· R²</span> <b id="r-vis-r2">—</b></span>
   </div>
   <div class="btnrow"><button id="reset">Azzera selezione e zoom</button></div>
@@ -152,11 +151,6 @@ scG.append("g").selectAll("line").data(sy.ticks(6)).join("line")
 const dots = scG.selectAll("circle.pt").data(data).join("circle")
   .attr("class","pt").attr("cx",d=>sx(d.brent)).attr("cy",d=>sy(d.diesel))
   .attr("r",3).attr("fill",d=>colors[d.period]).attr("fill-opacity",0.65);
-scSvg.append("defs").append("clipPath").attr("id","sc-clip")
-  .append("rect").attr("width",SC.iw).attr("height",SC.ih);
-const selLine = scG.append("line").attr("clip-path","url(#sc-clip)").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.4).attr("opacity",0);
-const visLine = scG.append("line").attr("clip-path","url(#sc-clip)").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.2)
-  .attr("stroke-dasharray","7,5").attr("opacity",0);
 const hoverRing = scG.append("circle").attr("r",6.5).attr("fill","none")
   .attr("stroke", isDark?"#fff":"#000").attr("stroke-width",1.8).style("display","none");
 scG.append("g").attr("class","axis").attr("transform",`translate(0,${SC.ih})`)
@@ -193,21 +187,12 @@ function ols(pts){
   return {slope,inter,r2:1-res/tot,n};
 }
 const fmtD = d3.timeFormat("%b %Y");
-function setFit(line, reg, idSlope, idR2, opacity){
-  if(!reg){
-    line.attr("opacity",0);
-    document.getElementById(idSlope).textContent="—";
-    document.getElementById(idR2).textContent="—";
-    return;
-  }
-  const x0=sx.domain()[0], x1=sx.domain()[1];
-  line.attr("x1",sx(x0)).attr("y1",sy(reg.inter+reg.slope*x0))
-      .attr("x2",sx(x1)).attr("y2",sy(reg.inter+reg.slope*x1)).attr("opacity",opacity);
-  document.getElementById(idSlope).textContent=reg.slope.toFixed(3);
-  document.getElementById(idR2).textContent=reg.r2.toFixed(3);
+function setFit(reg, idSlope, idR2){
+  document.getElementById(idSlope).textContent = reg ? reg.slope.toFixed(3) : "—";
+  document.getElementById(idR2).textContent = reg ? reg.r2.toFixed(3) : "—";
 }
 function highlight(range){
-  // sel: every point in the time range (solid fit); vis: those whose period is not hidden (dashed fit)
+  // sel: every point in the time range (main stats); vis: those whose period is not hidden
   const sel = range ? data.filter(d=>d.date>=range[0] && d.date<=range[1]) : data;
   const vis = sel.filter(d => !hidden.has(d.period));
   const inSet = new Set(sel);
@@ -215,9 +200,9 @@ function highlight(range){
       .attr("fill", d=> (!range || inSet.has(d)) ? colors[d.period] : dimCol)
       .attr("fill-opacity", d=> (!range || inSet.has(d)) ? 0.8 : 0.16)
       .attr("r", d=> (range && inSet.has(d)) ? 4 : 3);
-  setFit(selLine, ols(sel), "r-slope", "r-r2", range ? 1 : 0.55);
+  setFit(ols(sel), "r-slope", "r-r2");
   const filtered = hidden.size > 0;
-  setFit(visLine, filtered ? ols(vis) : null, "r-vis-slope", "r-vis-r2", 1);
+  setFit(filtered ? ols(vis) : null, "r-vis-slope", "r-vis-r2");
   document.getElementById("r-vis").style.display = filtered ? "" : "none";
   document.getElementById("r-vis-n").textContent=vis.length;
   document.getElementById("r-n").textContent=sel.length;

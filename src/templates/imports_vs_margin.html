@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Margine diesel su Brent vs quota di gasolio importato</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  :root { --bg:#ffffff; --fg:#1a1a1a; --muted:#6b6b6b; --border:#e4e4e0; --card:#fafaf8; --shade:rgba(227,73,72,.07); }
+  @media (prefers-color-scheme: dark){
+    :root { --bg:#1a1a19; --fg:#ececec; --muted:#9a9a96; --border:#33332f; --card:#222220; --shade:rgba(227,73,72,.12); }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:22px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 12px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12.5px; color:var(--muted); margin-bottom:6px; }
+  .legend .it { display:flex; align-items:center; gap:6px; }
+  .legend .ln { width:20px; height:0; border-top:2.5px solid; }
+  .legend .sw { width:12px; height:12px; border-radius:3px; }
+  .chartbox { position:relative; }
+  svg { width:100%; height:auto; display:block; }
+  .axis text { fill:var(--muted); font-size:11px; }
+  .axis line, .axis path { stroke:var(--border); }
+  .gridline { stroke:var(--border); stroke-opacity:.55; shape-rendering:crispEdges; }
+  .ptitle { fill:var(--fg); font-size:12.5px; font-weight:600; }
+  .tip { position:absolute; display:none; pointer-events:none; z-index:2; padding:8px 10px; font-size:12px; line-height:1.6;
+         background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px;
+         box-shadow:0 2px 8px rgba(0,0,0,.12); white-space:nowrap; }
+  .tip .tip-d { font-weight:600; margin-bottom:2px; }
+  .tip .k { color:var(--muted); }
+  .foot { font-size:11px; color:var(--muted); margin-top:14px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Margine del diesel sul Brent vs quota di gasolio importato in Italia</h1>
+  <div class="legend">
+    <div class="it"><span class="ln" style="border-color:#1baf7a"></span>Margine diesel − Brent (€/L)</div>
+    <div class="it"><span class="sw" style="background:#eda100"></span>Import dall'UE</div>
+    <div class="it"><span class="sw" style="background:#e34948"></span>Import dal resto del mondo</div>
+    <div class="it"><span class="sw" style="background:var(--shade);border:1px solid var(--border)"></span>Da marzo 2022</div>
+  </div>
+  <div class="chartbox"><svg id="chart"></svg><div class="tip" id="tip"></div></div>
+  <p class="foot">Margine = prezzo del diesel in Italia senza imposte − Brent in €/L, media mensile dei prezzi settimanali (EU Weekly Oil Bulletin, FRED).
+  Quota importata = importazioni ÷ (raffinato in Italia per il mercato interno + importazioni), gasolio e diesel (Eurostat nrg_cb_oilm, nrg_ti_oilm).
+  Analisi completa: analysis/imports_vs_margin.md.</p>
+</div>
+<script>
+const PAYLOAD = __PAYLOAD__;
+</script>
+<script>
+d3.timeFormatDefaultLocale({
+  dateTime:"%A %e %B %Y, %X", date:"%d/%m/%Y", time:"%H:%M:%S", periods:["AM","PM"],
+  days:["domenica","lunedì","martedì","mercoledì","giovedì","venerdì","sabato"],
+  shortDays:["dom","lun","mar","mer","gio","ven","sab"],
+  months:["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"],
+  shortMonths:["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"]
+});
+const parseM = d3.timeParse("%Y-%m");
+const data = PAYLOAD.rows.map(r => ({...r, date: parseM(r.month), eu_share: r.imp_share - r.rest_share}));
+const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
+const W = 1060, m = {t:22, r:16, b:30, l:58}, H1 = 250, H2 = 190, GAP = 34;
+const iw = W - m.l - m.r, H = m.t + H1 + GAP + H2 + m.b;
+const svg = d3.select("#chart").attr("viewBox", `0 0 ${W} ${H}`);
+const g = svg.append("g").attr("transform", `translate(${m.l},${m.t})`);
+const months = data.map(d => d.date);
+const x = d3.scaleTime().domain([months[0], d3.timeMonth.offset(months[months.length-1], 1)]).range([0, iw]);
+const bw = Math.max(1, x(months[1]) - x(months[0]) - 0.6);
+const brk = parseM(PAYLOAD.break);
+
+function panel(top, height, title){
+  const p = g.append("g").attr("transform", `translate(0,${top})`);
+  p.append("rect").attr("x", x(brk)).attr("width", iw - x(brk)).attr("height", height).attr("fill", "var(--shade)");
+  p.append("text").attr("class","ptitle").attr("x", 0).attr("y", -8).text(title);
+  return p;
+}
+// top: margin
+const p1 = panel(0, H1, "Margine diesel − Brent (€/L)");
+const y1 = d3.scaleLinear().domain([0, d3.max(data, d => d.margin) * 1.08]).range([H1, 0]);
+p1.append("g").selectAll("line").data(y1.ticks(5)).join("line").attr("class","gridline")
+  .attr("x1",0).attr("x2",iw).attr("y1",d=>y1(d)).attr("y2",d=>y1(d));
+p1.append("g").attr("class","axis").call(d3.axisLeft(y1).ticks(5).tickFormat(d => "€" + d.toFixed(2)));
+p1.append("path").datum(data).attr("fill","none").attr("stroke","#1baf7a").attr("stroke-width",1.8)
+  .attr("d", d3.line().x(d => x(d.date) + bw/2).y(d => y1(d.margin)));
+// bottom: import share stacked bars
+const top2 = H1 + GAP;
+const p2 = panel(top2, H2, "Quota importata dell'offerta di gasolio (%)");
+const y2 = d3.scaleLinear().domain([0, d3.max(data, d => d.imp_share) * 1.08]).range([H2, 0]);
+p2.append("g").selectAll("line").data(y2.ticks(5)).join("line").attr("class","gridline")
+  .attr("x1",0).attr("x2",iw).attr("y1",d=>y2(d)).attr("y2",d=>y2(d));
+p2.append("g").attr("class","axis").call(d3.axisLeft(y2).ticks(5).tickFormat(d => d + "%"));
+p2.append("g").selectAll("rect").data(data).join("rect").attr("fill","#e34948").attr("fill-opacity",0.85)
+  .attr("x", d => x(d.date)).attr("width", bw).attr("y", d => y2(d.rest_share)).attr("height", d => H2 - y2(d.rest_share));
+p2.append("g").selectAll("rect").data(data).join("rect").attr("fill","#eda100").attr("fill-opacity",0.85)
+  .attr("x", d => x(d.date)).attr("width", bw).attr("y", d => y2(d.imp_share)).attr("height", d => y2(d.rest_share) - y2(d.imp_share));
+p2.append("g").attr("class","axis").attr("transform", `translate(0,${H2})`)
+  .call(d3.axisBottom(x).ticks(d3.timeYear.every(2)).tickFormat(d3.timeFormat("%Y")));
+
+// hover across both panels
+const hover = g.append("line").attr("y1", 0).attr("y2", top2 + H2)
+  .attr("stroke", isDark ? "#ececec" : "#1a1a1a").attr("stroke-opacity", 0.45).style("display","none");
+const tip = d3.select("#tip");
+const fmt = v => v.toFixed(1).replace(".", ",");
+g.append("rect").attr("width", iw).attr("height", top2 + H2).attr("fill","transparent")
+  .on("pointermove", ev => {
+    const [mx] = d3.pointer(ev, g.node());
+    const d = data[Math.max(0, Math.min(data.length - 1, d3.bisectRight(months, x.invert(mx)) - 1))];
+    const px = x(d.date) + bw/2;
+    hover.attr("x1", px).attr("x2", px).style("display", null);
+    tip.html(`<div class="tip-d">${d3.timeFormat("%B %Y")(d.date)}</div>
+      <div>Margine diesel − Brent: <b>€${d.margin.toFixed(3)}</b></div>
+      <div class="k">Brent: €${d.brent_eur_l.toFixed(3)}/L</div>
+      <div>Quota importata: <b>${fmt(d.imp_share)}%</b></div>
+      <div class="k">UE ${fmt(d.eu_share)}% · resto del mondo ${fmt(d.rest_share)}%</div>`).style("display","block");
+    const box = document.querySelector(".chartbox").getBoundingClientRect();
+    const tw = tip.node().offsetWidth, left = ev.clientX - box.left;
+    tip.style("left", (left + 14 + tw > box.width ? left - 14 - tw : left + 14) + "px")
+       .style("top", Math.max(0, ev.clientY - box.top - 40) + "px");
+  })
+  .on("pointerleave", () => { hover.style("display","none"); tip.style("display","none"); });
+</script>
+</body>
+</html>

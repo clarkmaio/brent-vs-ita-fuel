@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gasolio in Italia: raffinato internamente vs importato</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  :root { --bg:#ffffff; --fg:#1a1a1a; --muted:#6b6b6b; --border:#e4e4e0; --card:#fafaf8; }
+  @media (prefers-color-scheme: dark){
+    :root { --bg:#1a1a19; --fg:#ececec; --muted:#9a9a96; --border:#33332f; --card:#222220; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:22px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 12px; }
+  .top { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12.5px; color:var(--muted); }
+  .legend .it { display:flex; align-items:center; gap:6px; }
+  .legend .sw { width:12px; height:12px; border-radius:3px; }
+  .legend .ln { width:20px; height:0; border-top:2px dashed var(--fg); }
+  .toggles { display:flex; gap:10px; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+  .seg button { font-size:12px; padding:5px 11px; border:0; background:var(--card); color:var(--muted); cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--border); }
+  .seg button.on { background:var(--fg); color:var(--bg); }
+  .chartbox { position:relative; }
+  svg { width:100%; height:auto; display:block; }
+  .axis text { fill:var(--muted); font-size:11px; }
+  .axis line, .axis path { stroke:var(--border); }
+  .gridline { stroke:var(--border); stroke-opacity:.55; shape-rendering:crispEdges; }
+  .tip { position:absolute; display:none; pointer-events:none; z-index:2; padding:8px 10px; font-size:12px; line-height:1.6;
+         background:var(--card); color:var(--fg); border:1px solid var(--border); border-radius:6px;
+         box-shadow:0 2px 8px rgba(0,0,0,.12); white-space:nowrap; }
+  .tip .tip-d { font-weight:600; margin-bottom:2px; }
+  .tip .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; }
+  .tip .k { color:var(--muted); }
+  .foot { font-size:11px; color:var(--muted); margin-top:14px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Gasolio in Italia: raffinato internamente, importato dall'UE, importato dal resto del mondo</h1>
+  <div class="top">
+    <div class="legend" id="legend"></div>
+    <div class="toggles">
+      <div class="seg" id="seg-freq"><button data-v="M" class="on">Mensile</button><button data-v="Y">Annuale</button></div>
+      <div class="seg" id="seg-unit"><button data-v="kt" class="on">Migliaia di t</button><button data-v="pct">Quota %</button></div>
+    </div>
+  </div>
+  <div class="chartbox"><svg id="chart"></svg><div class="tip" id="tip"></div></div>
+  <p class="foot">Fonte: Eurostat nrg_cb_oilm (bilancio mensile) e nrg_ti_oilm (importazioni per paese di origine), prodotto: __PRODUCT__.
+  Raffinato in Italia = produzione delle raffinerie italiane − esportazioni. UE = i 27 Stati membri attuali per tutti gli anni.
+  La somma delle tre voci è l'offerta; differisce dai consumi (consegne interne lorde) per variazioni delle scorte, bunkeraggi e differenze statistiche.
+  __PARTIAL__</p>
+</div>
+<script>
+const PAYLOAD = __PAYLOAD__;
+</script>
+<script>
+d3.timeFormatDefaultLocale({
+  dateTime:"%A %e %B %Y, %X", date:"%d/%m/%Y", time:"%H:%M:%S", periods:["AM","PM"],
+  days:["domenica","lunedì","martedì","mercoledì","giovedì","venerdì","sabato"],
+  shortDays:["dom","lun","mar","mer","gio","ven","sab"],
+  months:["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"],
+  shortMonths:["gen","feb","mar","apr","mag","giu","lug","ago","set","ott","nov","dic"]
+});
+const KEYS = [
+  {key:"refined_it",  label:"Raffinato in Italia",          col:"#2a78d6"},
+  {key:"import_eu",   label:"Import dall'UE",               col:"#eda100"},
+  {key:"import_rest", label:"Import dal resto del mondo",   col:"#e34948"}
+];
+const COUNTRY = {SA:"Arabia Saudita",US:"Stati Uniti",IN:"India",AE:"Emirati Arabi Uniti",RU:"Russia",EG:"Egitto",
+  KW:"Kuwait",TR:"Turchia",IL:"Israele",CA:"Canada",OM:"Oman",AL:"Albania",LY:"Libia",DZ:"Algeria",TN:"Tunisia",
+  NO:"Norvegia",UK:"Regno Unito",CN:"Cina",KR:"Corea del Sud",AZ:"Azerbaigian",GE:"Georgia",UA:"Ucraina",
+  BH:"Bahrein",QA:"Qatar",IQ:"Iraq",MY:"Malesia",SG:"Singapore",MA:"Marocco",JO:"Giordania",LB:"Libano"};
+const parseM = d3.timeParse("%Y-%m");
+const monthly = PAYLOAD.rows.map(r => ({...r, date: parseM(r.month), label: d3.timeFormat("%B %Y")(parseM(r.month)), months: 1}));
+const yearly = d3.rollups(monthly, v => {
+    const o = {date: new Date(v[0].date.getFullYear(), 0, 1), months: v.length, top: null};
+    for (const k of [...KEYS.map(k=>k.key), "consumption"]) o[k] = d3.sum(v, d => d[k]);
+    o.label = v[0].date.getFullYear() + (v.length < 12 ? ` (${v.length} mesi)` : "");
+    return o;
+  }, d => d.date.getFullYear()).map(([, o]) => o);
+
+const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
+const C = {W:1060, H:470, m:{t:12, r:16, b:34, l:58}};
+C.iw = C.W - C.m.l - C.m.r; C.ih = C.H - C.m.t - C.m.b;
+const svg = d3.select("#chart").attr("viewBox", `0 0 ${C.W} ${C.H}`);
+const g = svg.append("g").attr("transform", `translate(${C.m.l},${C.m.t})`);
+const gridG = g.append("g"), plotG = g.append("g"), lineG = g.append("g"), hoverG = g.append("g");
+const xAxisG = g.append("g").attr("class","axis").attr("transform", `translate(0,${C.ih})`);
+const yAxisG = g.append("g").attr("class","axis");
+const yLabel = g.append("text").attr("transform","rotate(-90)").attr("x",-C.ih/2).attr("y",-46)
+  .attr("text-anchor","middle").attr("fill","var(--muted)").attr("font-size",11);
+const hoverLine = hoverG.append("line").attr("y1",0).attr("y2",C.ih)
+  .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-opacity",0.45).style("display","none");
+const overlay = g.append("rect").attr("width",C.iw).attr("height",C.ih).attr("fill","transparent");
+
+const legend = d3.select("#legend");
+KEYS.forEach(k => legend.append("div").attr("class","it")
+  .html(`<span class="sw" style="background:${k.col}"></span>${k.label}`));
+const consLegend = legend.append("div").attr("class","it").html(`<span class="ln"></span>Consumi`);
+
+const state = {freq:"M", unit:"kt"};
+const fmtKt = v => d3.format(",.0f")(v).replace(/,/g, ".") + " kt";
+const fmtPct = v => d3.format(".1f")(v).replace(".", ",") + "%";
+
+function rows(){
+  const src = state.freq === "M" ? monthly : yearly;
+  return src.map(d => {
+    const tot = d3.sum(KEYS, k => d[k.key]);
+    const o = {...d, total: tot};
+    KEYS.forEach(k => o["v_" + k.key] = state.unit === "pct" ? 100 * d[k.key] / tot : d[k.key]);
+    return o;
+  });
+}
+
+let current = [], xPos = null;
+function draw(){
+  current = rows();
+  const stack = d3.stack().keys(KEYS.map(k => "v_" + k.key))(current);
+  const yMax = state.unit === "pct" ? 100 : d3.max(current, d => Math.max(d.total, d.consumption)) * 1.05;
+  const y = d3.scaleLinear().domain([0, yMax]).range([C.ih, 0]);
+  gridG.selectAll("line").data(y.ticks(6)).join("line").attr("class","gridline")
+    .attr("x1",0).attr("x2",C.iw).attr("y1",d=>y(d)).attr("y2",d=>y(d));
+  yAxisG.call(d3.axisLeft(y).ticks(6).tickFormat(state.unit === "pct" ? d => d + "%" : d => d3.format(",")(d).replace(/,/g,".")));
+  yLabel.text(state.unit === "pct" ? "Quota dell'offerta" : "Migliaia di tonnellate" + (state.freq === "M" ? " al mese" : " all'anno"));
+  plotG.selectAll("*").remove(); lineG.selectAll("*").remove();
+
+  if (state.freq === "M") {
+    const x = d3.scaleTime().domain(d3.extent(current, d => d.date)).range([0, C.iw]);
+    xPos = d => x(d.date);
+    xAxisG.call(d3.axisBottom(x).ticks(d3.timeYear.every(2)).tickFormat(d3.timeFormat("%Y")));
+    plotG.selectAll("path").data(stack).join("path")
+      .attr("fill", (s,i) => KEYS[i].col).attr("fill-opacity", 0.85)
+      .attr("d", d3.area().x(d => x(d.data.date)).y0(d => y(d[0])).y1(d => y(d[1])));
+    if (state.unit === "kt") lineG.append("path").datum(current).attr("fill","none")
+      .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-width",1.3).attr("stroke-dasharray","4,3")
+      .attr("d", d3.line().x(d => x(d.date)).y(d => y(d.consumption)));
+  } else {
+    const x = d3.scaleBand().domain(current.map(d => d.date.getFullYear())).range([0, C.iw]).padding(0.18);
+    xPos = d => x(d.date.getFullYear()) + x.bandwidth() / 2;
+    xAxisG.call(d3.axisBottom(x).tickFormat(yr => current.find(d => d.date.getFullYear() === yr).months < 12 ? yr + "*" : yr));
+    plotG.selectAll("g").data(stack).join("g").attr("fill", (s,i) => KEYS[i].col).attr("fill-opacity", 0.85)
+      .selectAll("rect").data(d => d).join("rect")
+      .attr("x", d => x(d.data.date.getFullYear())).attr("width", x.bandwidth())
+      .attr("y", d => y(d[1])).attr("height", d => y(d[0]) - y(d[1]));
+    if (state.unit === "kt") lineG.selectAll("path").data(current).join("path")
+      .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-width",1.6).attr("stroke-dasharray","4,3")
+      .attr("d", d => `M${x(d.date.getFullYear()) - 3},${y(d.consumption)}h${x.bandwidth() + 6}`);
+  }
+  consLegend.style("display", state.unit === "kt" ? null : "none");
+}
+
+const tip = d3.select("#tip");
+overlay.on("pointermove", ev => {
+  const [mx] = d3.pointer(ev, g.node());
+  const d = current[d3.minIndex(current, r => Math.abs(xPos(r) - mx))];
+  if (!d) return;
+  hoverLine.attr("x1", xPos(d)).attr("x2", xPos(d)).style("display", null);
+  const lines = [...KEYS].reverse().map(k =>
+    `<div><span class="sw" style="background:${k.col}"></span>${k.label}: <b>${fmtKt(d[k.key])}</b> <span class="k">(${fmtPct(100 * d[k.key] / d.total)})</span></div>`);
+  if (state.freq === "M" && d.top_rest_partner) {
+    lines.push(`<div class="k">Primo paese extra-UE: ${COUNTRY[d.top_rest_partner] || d.top_rest_partner}</div>`);
+  }
+  lines.push(`<div class="k">Consumi: ${fmtKt(d.consumption)}</div>`);
+  tip.html(`<div class="tip-d">${d.label}</div>` + lines.join("")).style("display","block");
+  const box = document.querySelector(".chartbox").getBoundingClientRect();
+  const tw = tip.node().offsetWidth, left = ev.clientX - box.left;
+  tip.style("left", (left + 14 + tw > box.width ? left - 14 - tw : left + 14) + "px")
+     .style("top", Math.max(0, ev.clientY - box.top - 40) + "px");
+}).on("pointerleave", () => { hoverLine.style("display","none"); tip.style("display","none"); });
+
+for (const [id, key] of [["seg-freq","freq"], ["seg-unit","unit"]]) {
+  d3.selectAll(`#${id} button`).on("click", function(){
+    state[key] = this.dataset.v;
+    d3.selectAll(`#${id} button`).classed("on", function(){ return this.dataset.v === state[key]; });
+    hoverLine.style("display","none"); tip.style("display","none");
+    draw();
+  });
+}
+draw();
+</script>
+</body>
+</html>

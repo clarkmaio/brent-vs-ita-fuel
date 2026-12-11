@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timeseries + scatter collegati</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  :root { --bg:#ffffff; --fg:#1a1a1a; --muted:#6b6b6b; --border:#e4e4e0; --card:#fafaf8; --dim:#cdcdc8; }
+  @media (prefers-color-scheme: dark){
+    :root { --bg:#1a1a19; --fg:#ececec; --muted:#9a9a96; --border:#33332f; --card:#222220; --dim:#444440; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:22px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  .wrap { max-width:1280px; margin:0 auto; }
+  h1 { font-size:18px; font-weight:600; margin:0 0 4px; }
+  .sub { font-size:13px; color:var(--muted); margin:0 0 14px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12.5px; color:var(--muted); margin-bottom:8px; }
+  .legend .it { display:flex; align-items:center; gap:6px; }
+  .legend .ln { width:20px; height:0; border-top:2.5px solid; }
+  .panels { display:flex; gap:18px; flex-wrap:nowrap; align-items:flex-start; }
+  .panel-ts { flex:2 1 0; min-width:0; }
+  .panel-sc { flex:1 1 0; min-width:0; }
+  .ptitle { font-size:13px; font-weight:600; margin:0 0 4px; }
+  .phint { font-size:11.5px; color:var(--muted); margin:0 0 6px; min-height:15px; }
+  .readout { display:flex; gap:18px; flex-wrap:wrap; font-size:12.5px; margin:12px 0 0; padding:10px 12px;
+             background:var(--card); border:1px solid var(--border); border-radius:8px; }
+  .readout b { font-weight:600; }
+  .readout .k { color:var(--muted); }
+  svg { width:100%; height:auto; display:block; }
+  .axis text { fill:var(--muted); font-size:11px; }
+  .axis line, .axis path { stroke:var(--border); }
+  .gridline { stroke:var(--border); stroke-opacity:.55; shape-rendering:crispEdges; }
+  .btnrow { margin:8px 0 0; }
+  .btnrow button { font-size:12px; padding:5px 12px; border:1px solid var(--border); background:var(--card);
+                   color:var(--fg); border-radius:6px; cursor:pointer; }
+  .btnrow button:hover { background:var(--bg); }
+  .foot { font-size:11px; color:var(--muted); margin-top:18px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Prezzi carburante IT vs greggio Brent — timeseries e scatter collegati</h1>
+  <p class="sub">Trascina per selezionare un intervallo temporale nel grafico a sinistra: i punti corrispondenti si evidenziano nello scatter a destra. Doppio clic per azzerare.</p>
+  <div class="legend">
+    <div class="it"><span class="ln" style="border-color:#1baf7a"></span>Diesel IT (no tax)</div>
+    <div class="it"><span class="ln" style="border-color:#2a78d6"></span>Benzina IT (no tax)</div>
+    <div class="it"><span class="ln" style="border-color:#eda100"></span>Brent (€/L)</div>
+  </div>
+  <div class="panels">
+    <div class="panel-ts">
+      <p class="ptitle">Serie storica settimanale</p>
+      <p class="phint">x = tempo · y = €/litro · trascina per selezionare</p>
+      <svg id="ts"></svg>
+    </div>
+    <div class="panel-sc">
+      <p class="ptitle">Scatter Brent vs diesel</p>
+      <p class="phint">selezione illuminata, resto in grigio</p>
+      <svg id="sc"></svg>
+    </div>
+  </div>
+  <div class="readout" id="readout">
+    <span><span class="k">Selezione:</span> <b id="r-range">tutto il periodo</b></span>
+    <span><span class="k">Punti:</span> <b id="r-n">__N__</b></span>
+    <span><span class="k">Pendenza (diesel~brent):</span> <b id="r-slope">—</b></span>
+    <span><span class="k">R²:</span> <b id="r-r2">—</b></span>
+  </div>
+  <div class="btnrow"><button id="reset">Azzera selezione</button></div>
+  <p class="foot">Fonti: EU Weekly Oil Bulletin (diesel/benzina IT senza imposte); FRED DCOILBRENTEU + DEXUSEU.
+  Brent in €/L = (USD/barile ÷ cambio USD per EUR) ÷ 158.987. Pendenza/R² via OLS sui punti selezionati.</p>
+</div>
+<script>
+const PAYLOAD = __PAYLOAD__;
+</script>
+<script>
+const parse = d3.timeParse("%Y-%m-%d");
+const data = PAYLOAD.rows.map(r => ({...r, date: parse(r.d)}));
+const colors = PAYLOAD.colors;
+const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
+const dimCol = isDark ? "#444440" : "#cdcdc8";
+
+const VBH = 440;
+const TS = {W:760, H:VBH, m:{t:14,r:16,b:40,l:48}};
+const SC = {W:380, H:VBH, m:{t:14,r:14,b:54,l:50}};
+TS.iw = TS.W-TS.m.l-TS.m.r; TS.ih = TS.H-TS.m.t-TS.m.b;
+SC.iw = SC.W-SC.m.l-SC.m.r; SC.ih = SC.H-SC.m.t-SC.m.b;
+
+// ---------- TIMESERIES ----------
+const tsSvg = d3.select("#ts").attr("viewBox", `0 0 ${TS.W} ${TS.H}`);
+const tsG = tsSvg.append("g").attr("transform", `translate(${TS.m.l},${TS.m.t})`);
+const x = d3.scaleTime().domain(d3.extent(data, d=>d.date)).range([0, TS.iw]);
+const yMax = d3.max(data, d=>Math.max(d.diesel, d.benzina, d.brent)) * 1.05;
+const y = d3.scaleLinear().domain([0, yMax]).range([TS.ih, 0]);
+
+tsG.append("g").selectAll("line").data(y.ticks(6)).join("line")
+  .attr("class","gridline").attr("x1",0).attr("x2",TS.iw).attr("y1",d=>y(d)).attr("y2",d=>y(d));
+
+const series = [{key:"brent",col:"#eda100"},{key:"benzina",col:"#2a78d6"},{key:"diesel",col:"#1baf7a"}];
+series.forEach(s=>{
+  tsG.append("path").datum(data).attr("fill","none").attr("stroke",s.col)
+    .attr("stroke-width",1.4).attr("opacity",0.9)
+    .attr("d", d3.line().x(d=>x(d.date)).y(d=>y(d[s.key])));
+});
+tsG.append("g").attr("class","axis").attr("transform",`translate(0,${TS.ih})`)
+  .call(d3.axisBottom(x).ticks(8).tickFormat(d3.timeFormat("%Y")));
+tsG.append("g").attr("class","axis").call(d3.axisLeft(y).ticks(6).tickFormat(d=>"€"+d.toFixed(1)));
+
+// ---------- SCATTER ----------
+const scSvg = d3.select("#sc").attr("viewBox", `0 0 ${SC.W} ${SC.H}`);
+const scG = scSvg.append("g").attr("transform", `translate(${SC.m.l},${SC.m.t})`);
+const sx = d3.scaleLinear().domain([d3.min(data,d=>d.brent)*0.95, d3.max(data,d=>d.brent)*1.05]).range([0, SC.iw]);
+const sy = d3.scaleLinear().domain([d3.min(data,d=>d.diesel)*0.92, d3.max(data,d=>d.diesel)*1.06]).range([SC.ih, 0]);
+
+scG.append("g").selectAll("line").data(sy.ticks(6)).join("line")
+  .attr("class","gridline").attr("x1",0).attr("x2",SC.iw).attr("y1",d=>sy(d)).attr("y2",d=>sy(d));
+
+const dots = scG.selectAll("circle.pt").data(data).join("circle")
+  .attr("class","pt").attr("cx",d=>sx(d.brent)).attr("cy",d=>sy(d.diesel))
+  .attr("r",3).attr("fill",d=>colors[d.period]).attr("fill-opacity",0.65);
+
+const selLine = scG.append("line").attr("stroke", isDark?"#fff":"#000").attr("stroke-width",2.4).attr("opacity",0);
+
+scG.append("g").attr("class","axis").attr("transform",`translate(0,${SC.ih})`)
+  .call(d3.axisBottom(sx).ticks(5).tickFormat(d=>"€"+d.toFixed(2)));
+scG.append("g").attr("class","axis").call(d3.axisLeft(sy).ticks(6).tickFormat(d=>"€"+d.toFixed(2)));
+scG.append("text").attr("x",SC.iw/2).attr("y",SC.ih+34).attr("text-anchor","middle")
+  .attr("fill","var(--muted)").attr("font-size",11).text("Brent (€/L)");
+scG.append("text").attr("transform","rotate(-90)").attr("x",-SC.ih/2).attr("y",-36)
+  .attr("text-anchor","middle").attr("fill","var(--muted)").attr("font-size",11).text("Diesel IT no tax (€/L)");
+
+// ---------- OLS + highlight ----------
+function ols(pts){
+  const n=pts.length; if(n<3) return null;
+  let sa=0,sb=0,saa=0,sab=0;
+  for(const p of pts){ sa+=p.brent; sb+=p.diesel; saa+=p.brent*p.brent; sab+=p.brent*p.diesel; }
+  const slope=(n*sab-sa*sb)/(n*saa-sa*sa), inter=(sb-slope*sa)/n;
+  const m=sb/n; let tot=0,res=0;
+  for(const p of pts){ tot+=(p.diesel-m)**2; res+=(p.diesel-(inter+slope*p.brent))**2; }
+  return {slope,inter,r2:1-res/tot,n};
+}
+const fmtD = d3.timeFormat("%b %Y");
+function highlight(range){
+  const sel = range ? data.filter(d=>d.date>=range[0] && d.date<=range[1]) : data;
+  const inSet = new Set(sel);
+  dots.attr("fill", d=> (!range || inSet.has(d)) ? colors[d.period] : dimCol)
+      .attr("fill-opacity", d=> (!range || inSet.has(d)) ? 0.8 : 0.16)
+      .attr("r", d=> (range && inSet.has(d)) ? 4 : 3);
+  const reg = ols(sel);
+  if(reg){
+    const x0=sx.domain()[0], x1=sx.domain()[1];
+    selLine.attr("x1",sx(x0)).attr("y1",sy(reg.inter+reg.slope*x0))
+           .attr("x2",sx(x1)).attr("y2",sy(reg.inter+reg.slope*x1)).attr("opacity",range?1:0.55);
+    document.getElementById("r-slope").textContent=reg.slope.toFixed(3);
+    document.getElementById("r-r2").textContent=reg.r2.toFixed(3);
+  } else {
+    selLine.attr("opacity",0);
+    document.getElementById("r-slope").textContent="—";
+    document.getElementById("r-r2").textContent="—";
+  }
+  document.getElementById("r-n").textContent=sel.length;
+  document.getElementById("r-range").textContent= range ? `${fmtD(range[0])} – ${fmtD(range[1])}` : "tutto il periodo";
+}
+
+// ---------- BRUSH ----------
+const brush = d3.brushX().extent([[0,0],[TS.iw,TS.ih]]).on("brush end",(ev)=>{
+  if(!ev.selection){ highlight(null); return; }
+  const [a,b]=ev.selection.map(x.invert); highlight([a,b]);
+});
+tsG.append("g").attr("class","brush").call(brush);
+document.getElementById("reset").onclick=()=>{ tsG.select(".brush").call(brush.move,null); highlight(null); };
+highlight(null);
+</script>
+</body>
+</html>

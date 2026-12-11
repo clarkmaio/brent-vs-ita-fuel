@@ -51,7 +51,7 @@
   </div>
   <div class="chartbox"><svg id="chart"></svg><div class="tip" id="tip"></div></div>
   <p class="foot">Fonte: Eurostat nrg_cb_oilm (bilancio mensile) e nrg_ti_oilm (importazioni per paese di origine), prodotto: gasolio e diesel (O4671).
-  Raffinato in Italia = produzione delle raffinerie italiane − esportazioni. UE = i 27 Stati membri attuali per tutti gli anni.
+  Raffinato in Italia = produzione delle raffinerie italiane − esportazioni; le esportazioni sono mostrate sotto lo zero, quindi barra blu + barra viola = produzione delle raffinerie. UE = i 27 Stati membri attuali per tutti gli anni.
   La somma delle tre voci è l'offerta; differisce dai consumi (consegne interne lorde) per variazioni delle scorte, bunkeraggi e differenze statistiche.
   * 2026: dati disponibili da gennaio a agosto.</p>
 </div>
@@ -71,6 +71,7 @@ const KEYS = [
   {key:"import_eu",   label:"Import dall'UE",               col:"#eda100"},
   {key:"import_rest", label:"Import dal resto del mondo",   col:"#e34948"}
 ];
+const EXP = {key:"exports", label:"Export dall'Italia", col:"#4a3aa7"};  // drawn below zero
 const COUNTRY = {SA:"Arabia Saudita",US:"Stati Uniti",IN:"India",AE:"Emirati Arabi Uniti",RU:"Russia",EG:"Egitto",
   KW:"Kuwait",TR:"Turchia",IL:"Israele",CA:"Canada",OM:"Oman",AL:"Albania",LY:"Libia",DZ:"Algeria",TN:"Tunisia",
   NO:"Norvegia",UK:"Regno Unito",CN:"Cina",KR:"Corea del Sud",AZ:"Azerbaigian",GE:"Georgia",UA:"Ucraina",
@@ -79,7 +80,7 @@ const parseM = d3.timeParse("%Y-%m");
 const monthly = PAYLOAD.rows.map(r => ({...r, date: parseM(r.month), label: d3.timeFormat("%B %Y")(parseM(r.month)), months: 1}));
 const yearly = d3.rollups(monthly, v => {
     const o = {date: new Date(v[0].date.getFullYear(), 0, 1), months: v.length, top: null};
-    for (const k of [...KEYS.map(k=>k.key), "consumption"]) o[k] = d3.sum(v, d => d[k]);
+    for (const k of [...KEYS.map(k=>k.key), EXP.key, "consumption"]) o[k] = d3.sum(v, d => d[k]);
     o.label = v[0].date.getFullYear() + (v.length < 12 ? ` (${v.length} mesi)` : "");
     return o;
   }, d => d.date.getFullYear()).map(([, o]) => o);
@@ -101,6 +102,8 @@ const overlay = g.append("rect").attr("width",C.iw).attr("height",C.ih).attr("fi
 const legend = d3.select("#legend");
 KEYS.forEach(k => legend.append("div").attr("class","it")
   .html(`<span class="sw" style="background:${k.col}"></span>${k.label}`));
+legend.append("div").attr("class","it")
+  .html(`<span class="sw" style="background:${EXP.col}"></span>${EXP.label} (sotto lo zero)`);
 const consLegend = legend.append("div").attr("class","it").html(`<span class="ln"></span>Consumi`);
 
 const state = {freq:"M", unit:"kt"};
@@ -113,6 +116,7 @@ function rows(){
     const tot = d3.sum(KEYS, k => d[k.key]);
     const o = {...d, total: tot};
     KEYS.forEach(k => o["v_" + k.key] = state.unit === "pct" ? 100 * d[k.key] / tot : d[k.key]);
+    o.v_exports = state.unit === "pct" ? 100 * d.exports / tot : d.exports;
     return o;
   });
 }
@@ -122,10 +126,11 @@ function draw(){
   current = rows();
   const stack = d3.stack().keys(KEYS.map(k => "v_" + k.key))(current);
   const yMax = state.unit === "pct" ? 100 : d3.max(current, d => Math.max(d.total, d.consumption)) * 1.05;
-  const y = d3.scaleLinear().domain([0, yMax]).range([C.ih, 0]);
-  gridG.selectAll("line").data(y.ticks(6)).join("line").attr("class","gridline")
+  const yMin = -d3.max(current, d => d.v_exports) * 1.05;
+  const y = d3.scaleLinear().domain([yMin, yMax]).range([C.ih, 0]);
+  gridG.selectAll("line").data(y.ticks(8)).join("line").attr("class","gridline")
     .attr("x1",0).attr("x2",C.iw).attr("y1",d=>y(d)).attr("y2",d=>y(d));
-  yAxisG.call(d3.axisLeft(y).ticks(6).tickFormat(state.unit === "pct" ? d => d + "%" : d => d3.format(",")(d).replace(/,/g,".")));
+  yAxisG.call(d3.axisLeft(y).ticks(8).tickFormat(state.unit === "pct" ? d => d + "%" : d => d3.format(",")(d).replace(/,/g,".")));
   yLabel.text(state.unit === "pct" ? "Quota dell'offerta" : "Migliaia di tonnellate" + (state.freq === "M" ? " al mese" : " all'anno"));
   plotG.selectAll("*").remove(); lineG.selectAll("*").remove();
 
@@ -136,6 +141,8 @@ function draw(){
     plotG.selectAll("path").data(stack).join("path")
       .attr("fill", (s,i) => KEYS[i].col).attr("fill-opacity", 0.85)
       .attr("d", d3.area().x(d => x(d.data.date)).y0(d => y(d[0])).y1(d => y(d[1])));
+    plotG.append("path").datum(current).attr("fill", EXP.col).attr("fill-opacity", 0.85)
+      .attr("d", d3.area().x(d => x(d.date)).y0(y(0)).y1(d => y(-d.v_exports)));
     if (state.unit === "kt") lineG.append("path").datum(current).attr("fill","none")
       .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-width",1.3).attr("stroke-dasharray","4,3")
       .attr("d", d3.line().x(d => x(d.date)).y(d => y(d.consumption)));
@@ -147,10 +154,15 @@ function draw(){
       .selectAll("rect").data(d => d).join("rect")
       .attr("x", d => x(d.data.date.getFullYear())).attr("width", x.bandwidth())
       .attr("y", d => y(d[1])).attr("height", d => y(d[0]) - y(d[1]));
+    plotG.append("g").attr("fill", EXP.col).attr("fill-opacity", 0.85).selectAll("rect").data(current).join("rect")
+      .attr("x", d => x(d.date.getFullYear())).attr("width", x.bandwidth())
+      .attr("y", y(0)).attr("height", d => y(-d.v_exports) - y(0));
     if (state.unit === "kt") lineG.selectAll("path").data(current).join("path")
       .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-width",1.6).attr("stroke-dasharray","4,3")
       .attr("d", d => `M${x(d.date.getFullYear()) - 3},${y(d.consumption)}h${x.bandwidth() + 6}`);
   }
+  lineG.append("line").attr("x1",0).attr("x2",C.iw).attr("y1",y(0)).attr("y2",y(0))
+    .attr("stroke", isDark?"#ececec":"#1a1a1a").attr("stroke-opacity",0.6);
   consLegend.style("display", state.unit === "kt" ? null : "none");
 }
 
@@ -165,6 +177,7 @@ overlay.on("pointermove", ev => {
   if (state.freq === "M" && d.top_rest_partner) {
     lines.push(`<div class="k">Primo paese extra-UE: ${COUNTRY[d.top_rest_partner] || d.top_rest_partner}</div>`);
   }
+  lines.push(`<div><span class="sw" style="background:${EXP.col}"></span>${EXP.label}: <b>${fmtKt(d.exports)}</b> <span class="k">(${fmtPct(100 * d.exports / d.total)} dell'offerta)</span></div>`);
   lines.push(`<div class="k">Consumi: ${fmtKt(d.consumption)}</div>`);
   tip.html(`<div class="tip-d">${d.label}</div>` + lines.join("")).style("display","block");
   const box = document.querySelector(".chartbox").getBoundingClientRect();
